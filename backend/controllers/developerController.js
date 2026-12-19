@@ -227,10 +227,13 @@ const myActivity = async (developerId) => {
   for (const p of projects) {
     const mineIds = new Set(p.requirements.filter((r) => isMine(r, developerId)).map((r) => String(r._id)))
     for (const e of p.activity) {
-      if (String(e.actorId) === String(developerId) || mineIds.has(String(e.requirementId))) entries.push(e)
+      if (String(e.actorId) === String(developerId) || mineIds.has(String(e.requirementId))) {
+        // remember which project each entry belongs to, so the dashboard can filter by project
+        entries.push({ ...e.toObject(), projectId: p._id, projectName: p.name })
+      }
     }
   }
-  return entries.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 50)
+  return entries.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 200)
 }
 
 // GET /recent-activity
@@ -238,7 +241,7 @@ export const getRecentActivity = async (req, res) => {
   const entries = await myActivity(req.developer._id)
   res.json({
     success: true,
-    recentActivity: entries.map((e) => ({ _id: e._id, activity: e.message, date: e.at })),
+    recentActivity: entries.map((e) => ({ _id: e._id, activity: e.message, date: e.at, projectId: e.projectId, projectName: e.projectName })),
   })
 }
 
@@ -249,7 +252,7 @@ export const getRequirementChanges = async (req, res) => {
     success: true,
     requirementChanges: entries
       .filter((e) => e.action === "change-request.approved")
-      .map((e) => ({ _id: e._id, change: e.message, changedBy: e.actorName, date: e.at })),
+      .map((e) => ({ _id: e._id, change: e.message, changedBy: e.actorName, date: e.at, projectId: e.projectId, projectName: e.projectName })),
   })
 }
 
@@ -261,7 +264,7 @@ export const getUpdateChanges = async (req, res) => {
     success: true,
     updateChanges: entries
       .filter((e) => String(e.actorId) !== devId)
-      .map((e) => ({ _id: e._id, update: e.message, date: e.at })),
+      .map((e) => ({ _id: e._id, update: e.message, date: e.at, projectId: e.projectId, projectName: e.projectName })),
   })
 }
 

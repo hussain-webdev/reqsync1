@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { LogoMark } from "../components/Logo.jsx";
 import NotificationBell from "../components/NotificationBell.jsx";
+import ThemeToggle, { AppearanceCard } from "../components/ThemeToggle.jsx";
 import { EditProfileCard, ChangePasswordCard } from "../components/AccountSettings.jsx";
 import MilestoneTimeline from "../components/MilestoneTimeline.jsx";
 import { motion, AnimatePresence, animate } from "framer-motion";
@@ -9,7 +10,7 @@ import {
   LayoutDashboard, FileText, ArrowLeftRight, History, Plus, Search, X, Sun, Moon,
   LogOut, Menu, CheckCircle2, Clock, Loader2, ListChecks, GitPullRequest, Inbox, ChevronRight,
   PanelLeftClose, PanelLeftOpen, UserRound, MessageSquare, Send, Users, FolderKanban, KanbanSquare,
-  Trash2, UserPlus, Link2, Eye, AlertTriangle, Flag, Pencil,
+  Trash2, UserPlus, Link2, Eye, AlertTriangle, Flag, Pencil, RefreshCw,
 } from "lucide-react";
 import {
   ResponsiveContainer, PieChart, Pie, Cell, Tooltip, XAxis, YAxis, CartesianGrid, BarChart, Bar,
@@ -179,7 +180,7 @@ const InfoBox = ({ tone = "slate", children }) => {
 /* ================================================================== */
 /*  COMMENTS                                                           */
 /* ================================================================== */
-const Comments = ({ projectId, reqId, notify }) => {
+const Comments = ({ projectId, reqId, notify, version = 0 }) => {
   const [list, setList] = useState([]);
   const [text, setText] = useState("");
   useEffect(() => {
@@ -188,7 +189,7 @@ const Comments = ({ projectId, reqId, notify }) => {
       .then((r) => { if (!cancelled) setList(r.data.comments || []); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [projectId, reqId]);
+  }, [projectId, reqId, version]); // version changes on Refresh / new notification
   const send = async () => {
     if (!text.trim()) return;
     try {
@@ -199,7 +200,7 @@ const Comments = ({ projectId, reqId, notify }) => {
   };
   return (
     <>
-      <h5 className="mb-2 mt-5 flex items-center gap-2 text-sm font-bold"><MessageSquare size={15} /> Comments</h5>
+      <h5 className="mb-2 mt-5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold"><MessageSquare size={15} /> Comments <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(chat for everyone: client, dev and you)</span></h5>
       {list.length === 0 ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">No comments yet.</p>
       ) : (
@@ -229,10 +230,10 @@ export default function ProjectManagerDashboard() {
   const [dark, setDark] = useState(() => {
     try { return localStorage.getItem("theme") === "dark"; } catch { return false; }
   });
-  const toggleDark = () => {
-    const next = !dark;
-    setDark(next);
-    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch { /* storage unavailable */ }
+  // light / dark theme (remembered in this browser)
+  const setTheme = (isDark) => {
+    setDark(isDark);
+    try { localStorage.setItem("theme", isDark ? "dark" : "light"); } catch { /* storage unavailable */ }
   };
   const [tab, setTab] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -342,6 +343,25 @@ export default function ProjectManagerDashboard() {
   }, [projectId, loading, loadProject]);
 
   const refresh = () => Promise.all([loadBase(), loadProject(projectId)]);
+
+  /* ---------- Refresh button: fetch fresh data + notifications now ---------- */
+  const [refreshing, setRefreshing] = useState(false);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshSignal((n) => n + 1); // tells the bell to reload too
+    try {
+      await refresh();
+      setDataVersion((v) => v + 1);
+      showToast("Dashboard updated");
+    } catch (err) {
+      showToast(getErrorMessage(err, "Could not refresh. Please try again."));
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   // run an action, show a message, reload data; returns true on success
   const run = async (action, successMsg) => {
@@ -620,24 +640,24 @@ export default function ProjectManagerDashboard() {
 
         {/* ---------------- MAIN ---------------- */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200/70 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              <button className="rounded-xl p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Menu">
+          <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-slate-200/70 bg-white px-3 py-3 dark:border-slate-800 dark:bg-slate-900 sm:gap-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <button className="rounded-xl p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Menu">
                 <Menu size={22} />
               </button>
               <div className="min-w-0">
                 <p className="truncate text-xs font-medium text-slate-400">ReqSync / {projectName}</p>
-                <h1 className="truncate text-lg font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
+                <h1 className="truncate text-base font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
               {projects.length > 0 && (
                 <select
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   aria-label="Select project"
-                  className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm sm:w-auto sm:max-w-[11rem] sm:px-3 font-medium text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="w-20 rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-sm sm:w-auto sm:py-2 sm:max-w-[11rem] sm:px-3 font-medium text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                 >
                   {projects.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                 </select>
@@ -647,10 +667,18 @@ export default function ProjectManagerDashboard() {
                   <Plus size={16} /> New Project
                 </button>
               </div>
-              <NotificationBell rolePath="pm" onSelect={openNotification} onNew={() => refresh().catch(() => {})} />
-              <button onClick={toggleDark} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Toggle dark mode">
-                {dark ? <Sun size={20} className="text-amber-400" /> : <Moon size={20} />}
+              <button
+                onClick={handleRefresh}
+                disabled={refreshing}
+                title="Load the latest data"
+                aria-label="Refresh dashboard"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+                <span className="hidden sm:inline">{refreshing ? "Refreshing…" : "Refresh"}</span>
               </button>
+              <NotificationBell rolePath="pm" onSelect={openNotification} onNew={() => { setDataVersion((v) => v + 1); refresh().catch(() => {}); }} refreshSignal={refreshSignal} />
+              <ThemeToggle dark={dark} onChange={setTheme} />
             </div>
           </header>
 
@@ -1187,6 +1215,7 @@ export default function ProjectManagerDashboard() {
                   />
                 )}
                 {tab === "profile" && <ChangePasswordCard endpoint="pm/change-password" />}
+                {tab === "profile" && <AppearanceCard dark={dark} onChange={setTheme} />}
               </motion.div>
             </AnimatePresence>
             )}
@@ -1253,7 +1282,22 @@ export default function ProjectManagerDashboard() {
                 </div>
               )}
 
-              <Comments projectId={projectId} reqId={activeReq._id} notify={showToast} />
+              <h5 className="mb-2 mt-5 text-sm font-bold">History</h5>
+              {(activeReq.history || []).length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400">No history yet.</p>
+              ) : (
+                <ol className="relative ml-2 border-l-2 border-blue-100 dark:border-slate-700">
+                  {activeReq.history.map((h, i) => (
+                    <li key={i} className="mb-3 ml-4">
+                      <span className="absolute -left-[6px] mt-1.5 h-2.5 w-2.5 rounded-full bg-blue-600" />
+                      <p className="text-sm">{h.text}</p>
+                      <p className="text-xs text-slate-400">{formatDateTime(h.at) || h.date}</p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              <Comments projectId={projectId} reqId={activeReq._id} notify={showToast} version={dataVersion} />
             </Modal>
           )}
 
@@ -1271,6 +1315,7 @@ export default function ProjectManagerDashboard() {
                     {req && <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">{reqLabel(req)} · {req.title}</p>}
                     {activeCR.description && <InfoBox><b>Description of the change:</b> {activeCR.description}</InfoBox>}
                     <InfoBox><b>Reason:</b> {activeCR.reason}</InfoBox>
+                    {activeCR.newTitle && <InfoBox><b>Proposed new title:</b> {activeCR.newTitle}</InfoBox>}
                     {activeCR.newDescription && <InfoBox><b>Proposed new description:</b> {activeCR.newDescription}</InfoBox>}
                     {activeCR.status === "pending" ? (
                       <div className="mt-4">

@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { LogoMark, LogoFull } from "../components/Logo.jsx";
 import NotificationBell from "../components/NotificationBell.jsx";
+import ThemeToggle, { AppearanceCard } from "../components/ThemeToggle.jsx";
 import { EditProfileCard, ChangePasswordCard } from "../components/AccountSettings.jsx";
 import MilestoneTimeline from "../components/MilestoneTimeline.jsx";
 import { motion, AnimatePresence, animate } from "framer-motion";
 import {
   LayoutDashboard, FileText, ArrowLeftRight, History, Plus, Search, X, Sun, Moon,
   LogOut, Menu, CheckCircle2, Clock, Loader2, ListChecks, GitPullRequest, AlertCircle,
-  Inbox, ChevronRight, PanelLeftClose, PanelLeftOpen, UserRound, MessageSquare, Send, ThumbsUp, RotateCcw, Flag,
+  Inbox, ChevronRight, PanelLeftClose, PanelLeftOpen, UserRound, MessageSquare, Send, ThumbsUp, RotateCcw, Flag, RefreshCw,
 } from "lucide-react";
 import {
   ResponsiveContainer, PieChart, Pie, Cell, Tooltip, XAxis, YAxis,
@@ -169,7 +170,7 @@ const fadeUp = {
 
 const emptyReqForm = { title: "", description: "", category: "General", priority: "Medium" };
 const CATEGORIES = ["General", "UI/UX", "Feature", "Bug Fix", "Performance", "Security", "Content", "Integration"];
-const emptyChForm = { title: "", description: "", reason: "", newDescription: "" };
+const emptyChForm = { title: "", description: "", reason: "", newTitle: "" };
 
 /* ================================================================== */
 /*  MAIN COMPONENT                                                     */
@@ -180,10 +181,10 @@ export default function ClientDashboard() {
   const [dark, setDark] = useState(() => {
     try { return localStorage.getItem("theme") === "dark"; } catch { return false; }
   });
-  const toggleDark = () => {
-    const next = !dark;
-    setDark(next);
-    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch { /* storage unavailable */ }
+  // light / dark theme (remembered in this browser)
+  const setTheme = (isDark) => {
+    setDark(isDark);
+    try { localStorage.setItem("theme", isDark ? "dark" : "light"); } catch { /* storage unavailable */ }
   };
   const [tab, setTab] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -214,6 +215,7 @@ export default function ClientDashboard() {
   const [commentText, setCommentText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState("");
+  const [dataVersion, setDataVersion] = useState(0); // goes up on Refresh / new notification, so open comments reload
 
   const selected = requirements.find((r) => r._id === selectedId) || null;
 
@@ -244,10 +246,7 @@ export default function ClientDashboard() {
         if (cancelled) return;
         setClient(c);
         const pid = c.project?._id || c.project;
-        if (!pid) {
-          setLoadError("No project is linked to your account yet.");
-          return;
-        }
+        if (!pid) return; // no project yet: profile still works, project tabs show a waiting message
         setProjectId(pid);
         await loadProjectData(pid);
       } catch (err) {
@@ -261,8 +260,37 @@ export default function ClientDashboard() {
 
   const refresh = () => loadProjectData(projectId);
 
+  // Refresh button: profile (name, company, project details) + every section's data
+  const reloadAll = async () => {
+    const c = await axios.get(`${API}/client/profile`, authHeader()).then((r) => r.data);
+    setClient(c);
+    const pid = c.project?._id || c.project;
+    if (!pid || String(pid) !== String(projectId)) { window.location.reload(); return; } // project linked/unlinked meanwhile
+    await loadProjectData(pid);
+    setDataVersion((v) => v + 1);
+  };
+
+  /* ---------- Refresh button: fetch fresh data + notifications now ---------- */
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    if (!projectId) { window.location.reload(); return; } // no project yet: reload everything
+    setRefreshing(true);
+    setRefreshSignal((n) => n + 1); // tells the bell to reload too
+    try {
+      await reloadAll();
+      showToast("Dashboard updated");
+    } catch (err) {
+      showToast(getErrorMessage(err, "Could not refresh. Please try again."));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   // New notifications: reload the data (or the whole page if a project was just linked)
   const onNewNotifications = () => {
+    setDataVersion((v) => v + 1);
     if (projectId) refresh().catch(() => {});
     else window.location.reload();
   };
@@ -293,7 +321,7 @@ export default function ClientDashboard() {
       .then((r) => { if (!cancelled) setComments(r.comments || []); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [selectedId, projectId]);
+  }, [selectedId, projectId, dataVersion]);
 
   /* ---------- derived ---------- */
   const stats = useMemo(() => {
@@ -390,7 +418,7 @@ export default function ClientDashboard() {
         title: chForm.title,
         description: chForm.description,
         reason: chForm.reason,
-        ...(chForm.newDescription.trim() ? { newDescription: chForm.newDescription.trim() } : {}),
+        ...(chForm.newTitle.trim() ? { newTitle: chForm.newTitle.trim() } : {}),
       }, authHeader());
       await refresh();
       setChForm(emptyChForm);
@@ -567,27 +595,35 @@ export default function ClientDashboard() {
 
         {/* ---------------- MAIN ---------------- */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200/70 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
               <button className="rounded-xl p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Menu">
                 <Menu size={22} />
               </button>
-              <div>
-                <p className="text-xs font-medium text-slate-400">ReqSync / {projectName}</p>
-                <h1 className="text-lg font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-slate-400">ReqSync / {projectName}</p>
+                <h1 className="truncate text-lg font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
               <div className="hidden sm:block">
                 <button onClick={openNewRequirement} disabled={!projectId} className={primaryBtn}>
                   <Plus size={16} /> New Requirement
                 </button>
               </div>
-              <NotificationBell rolePath="client" onSelect={openNotification} onNew={onNewNotifications} />
-              <button onClick={toggleDark} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Toggle dark mode">
-                {dark ? <Sun size={20} className="text-amber-400" /> : <Moon size={20} />}
+              <button
+                onClick={handleRefresh}
+                disabled={refreshing}
+                title="Load the latest data"
+                aria-label="Refresh dashboard"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+                <span className="hidden sm:inline">{refreshing ? "Refreshing…" : "Refresh"}</span>
               </button>
+              <NotificationBell rolePath="client" onSelect={openNotification} onNew={onNewNotifications} refreshSignal={refreshSignal} />
+              <ThemeToggle dark={dark} onChange={setTheme} />
             </div>
           </header>
 
@@ -598,6 +634,14 @@ export default function ClientDashboard() {
                   title="Could not load your dashboard"
                   subtitle={loadError}
                   action={<button onClick={() => window.location.reload()} className={`${primaryBtn} mt-4`}>Try again</button>}
+                />
+              </section>
+            ) : !loading && !projectId && tab !== "profile" ? (
+              <section className={`${card} p-6`}>
+                <EmptyState
+                  title="Waiting for your project"
+                  subtitle="Your project manager has not linked a project to your account yet. It will appear here automatically once they do. Meanwhile, you can update your profile."
+                  action={<button onClick={() => setTab("profile")} className={`${primaryBtn} mt-4`}><UserRound size={16} /> Go to My Profile</button>}
                 />
               </section>
             ) : (
@@ -851,6 +895,7 @@ export default function ClientDashboard() {
                             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Against <span className="font-medium">{c.reqId}</span> · {c.date}</p>
                             {c.description && <p className="mt-2 text-sm"><span className="font-semibold">Change:</span> {c.description}</p>}
                             <p className="mt-1 text-sm"><span className="font-semibold">Reason:</span> {c.reason}</p>
+                            {c.newTitle && <p className="mt-1 text-sm"><span className="font-semibold">Proposed title:</span> {c.newTitle}</p>}
                             {c.newDescription && <p className="mt-1 text-sm"><span className="font-semibold">Proposed wording:</span> {c.newDescription}</p>}
                             {c.decision && (
                               <p className={`mt-1 text-sm ${c.decision === "Approved" ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500"}`}>
@@ -906,7 +951,7 @@ export default function ClientDashboard() {
                     <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
                       <div><dt className="text-xs text-slate-400">Email</dt><dd className="font-medium">{client?.email || "—"}</dd></div>
                       <div><dt className="text-xs text-slate-400">Company</dt><dd className="font-medium">{client?.company || "—"}</dd></div>
-                      <div><dt className="text-xs text-slate-400">Project</dt><dd className="font-medium">{projectName}</dd></div>
+                      <div><dt className="text-xs text-slate-400">Project</dt><dd className="font-medium">{projectId ? projectName : "Not linked yet"}</dd></div>
                       <div><dt className="text-xs text-slate-400">Member since</dt><dd className="font-medium">{client?.createdAt ? String(client.createdAt).slice(0, 10) : "—"}</dd></div>
                     </dl>
                   </section>
@@ -924,6 +969,7 @@ export default function ClientDashboard() {
                   />
                 )}
                 {tab === "profile" && <ChangePasswordCard endpoint="client/change-password" />}
+                {tab === "profile" && <AppearanceCard dark={dark} onChange={setTheme} />}
 
                 {/* ================= HISTORY ================= */}
                 {tab === "history" && (
@@ -975,10 +1021,11 @@ export default function ClientDashboard() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-sm font-semibold">Category</label>
-                    <input list="req-categories" maxLength={100} className={inputCls} value={reqForm.category} onChange={(e) => setReqForm({ ...reqForm, category: e.target.value })} placeholder="e.g. UI/UX" />
-                    <datalist id="req-categories">
-                      {CATEGORIES.map((c) => <option key={c} value={c} />)}
-                    </datalist>
+                    <select className={inputCls} value={reqForm.category} onChange={(e) => setReqForm({ ...reqForm, category: e.target.value })}>
+                      {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                      {/* an older requirement may have a category that is not in the list: keep it selectable */}
+                      {reqForm.category && !CATEGORIES.includes(reqForm.category) && <option value={reqForm.category}>{reqForm.category}</option>}
+                    </select>
                   </div>
                   <div>
                     <label className="mb-1 block text-sm font-semibold">Priority</label>
@@ -997,23 +1044,32 @@ export default function ClientDashboard() {
 
           {changeTarget && (
             <Modal title={`Request Change · ${reqLabel(changeTarget)}`} onClose={() => setChangeTarget(null)}>
-              <p className="mb-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">{changeTarget.title}</p>
+              {/* what the client entered before, so they can see it while writing the change */}
+              <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Current requirement</p>
+                <p className="mt-1 text-sm font-semibold">{changeTarget.title}</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{changeTarget.category || "General"} · {changeTarget.priority} priority</p>
+                {changeTarget.description && (
+                  <p className="mt-2 max-h-28 overflow-y-auto whitespace-pre-line text-sm text-slate-600 dark:text-slate-300">{changeTarget.description}</p>
+                )}
+              </div>
               <form onSubmit={submitChange} className="space-y-4">
                 <div>
                   <label className="mb-1 block text-sm font-semibold">Change title</label>
-                  <input required maxLength={200} className={inputCls} placeholder="e.g. Add PayPal to checkout" value={chForm.title} onChange={(e) => setChForm({ ...chForm, title: e.target.value })} />
+                  <input required maxLength={200} className={inputCls} placeholder={`e.g. Update "${changeTarget.title}"`} value={chForm.title} onChange={(e) => setChForm({ ...chForm, title: e.target.value })} />
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-semibold">Description of the change</label>
-                  <textarea required rows={3} className={inputCls} placeholder="What exactly should be different?" value={chForm.description} onChange={(e) => setChForm({ ...chForm, description: e.target.value })} />
+                  <p className="mb-1 text-xs text-slate-500 dark:text-slate-400">Describe what should be different. When the manager approves it, this is added to the requirement.</p>
+                  <textarea required rows={4} className={inputCls} placeholder={changeTarget.description ? `Currently: ${changeTarget.description}` : "What exactly should be different?"} value={chForm.description} onChange={(e) => setChForm({ ...chForm, description: e.target.value })} />
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-semibold">Reason for change</label>
-                  <textarea required rows={3} className={inputCls} value={chForm.reason} onChange={(e) => setChForm({ ...chForm, reason: e.target.value })} />
+                  <textarea required rows={3} className={inputCls} placeholder="Why is this change needed?" value={chForm.reason} onChange={(e) => setChForm({ ...chForm, reason: e.target.value })} />
                 </div>
                 <div>
-                  <label className="mb-1 block text-sm font-semibold">New description <span className="font-normal text-slate-400">(optional)</span></label>
-                  <textarea rows={3} className={inputCls} placeholder="How the requirement should read after the change" value={chForm.newDescription} onChange={(e) => setChForm({ ...chForm, newDescription: e.target.value })} />
+                  <label className="mb-1 block text-sm font-semibold">New title <span className="font-normal text-slate-400">(optional, leave empty to keep the current title)</span></label>
+                  <input maxLength={200} className={inputCls} placeholder={changeTarget.title} value={chForm.newTitle} onChange={(e) => setChForm({ ...chForm, newTitle: e.target.value })} />
                 </div>
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={() => setChangeTarget(null)} className={ghostBtn}>Cancel</button>
@@ -1031,7 +1087,7 @@ export default function ClientDashboard() {
                 <PriorityBadge priority={selected.priority} />
                 <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{selected.category || "General"}</span>
               </div>
-              <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{selected.description}</p>
+              <p className="mt-3 whitespace-pre-line text-sm text-slate-600 dark:text-slate-300">{selected.description}</p>
 
               <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-xs text-slate-400">Submitted</dt><dd className="font-medium">{selected.submittedOn || "—"}</dd></div>
@@ -1094,7 +1150,7 @@ export default function ClientDashboard() {
                 ))}
               </ol>
 
-              <h5 className="mb-2 mt-5 flex items-center gap-2 text-sm font-bold"><MessageSquare size={15} /> Comments</h5>
+              <h5 className="mb-2 mt-5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold"><MessageSquare size={15} /> Comments <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(chat for everyone: dev, PM and you)</span></h5>
               {comments.length === 0 ? (
                 <p className="text-sm text-slate-500 dark:text-slate-400">No comments yet.</p>
               ) : (

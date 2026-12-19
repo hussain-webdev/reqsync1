@@ -32,7 +32,8 @@ const nextNumber = async (projectId, kind) => {
 export const nextReqId = async (projectId) => `REQ-${100 + (await nextNumber(projectId, "req"))}`
 export const nextCrId = async (projectId) => `CR-${200 + (await nextNumber(projectId, "cr"))}`
 
-const historyFor = (project, requirement) =>
+// The activity-log entries about one requirement, oldest first (shown as its History)
+export const historyFor = (project, requirement) =>
   project.activity
     .filter((e) => String(e.requirementId) === String(requirement._id))
     .sort((a, b) => new Date(a.at) - new Date(b.at))

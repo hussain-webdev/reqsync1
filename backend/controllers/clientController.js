@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs"
 import Client from "../models/clientModel.js"
+import developerModel from "../models/developerModel.js"
 import { generateToken } from "../utils/token.js"
 import { text, email as emailField, password as passwordField, oneOf } from "../utils/validate.js"
 import { badRequest, forbidden, conflict, unauthorized } from "../utils/httpError.js"
@@ -151,7 +152,18 @@ export const getClientRequirements = async (req, res) => {
     )
   }
 
-  res.json(list.map((r) => toClientRequirement(project, r)))
+  // show the assigned developer's name (only the name) instead of just an ID
+  const devIds = [...new Set(list.filter((r) => r.assignedTo).map((r) => String(r.assignedTo)))]
+  const devs = devIds.length ? await developerModel.find({ _id: { $in: devIds } }).select("name") : []
+  const names = new Map(devs.map((d) => [String(d._id), d.name]))
+
+  res.json(
+    list.map((r) => {
+      const view = toClientRequirement(project, r)
+      if (r.assignedTo) view.assignedTo = { _id: r.assignedTo, name: names.get(String(r.assignedTo)) || "Developer" }
+      return view
+    }),
+  )
 }
 
 // POST /:projectId/requirements   (UC-01)

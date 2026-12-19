@@ -12,7 +12,7 @@ import { logActivity, formatActivity } from "../utils/activity.js"
 import { computeProgress, refreshProjectProgress, milestoneList } from "../utils/progress.js"
 import { notify } from "../utils/notify.js"
 import { changePasswordHandler } from "../utils/account.js"
-import { findRequirement, findChangeRequest, listComments, addComment } from "../utils/requirements.js"
+import { findRequirement, findChangeRequest, listComments, addComment, historyFor } from "../utils/requirements.js"
 import {
   REQUIREMENT_STATUS,
   TASK_STATUS,
@@ -321,7 +321,8 @@ export const getRequirements = async (req, res) => {
   if (typeof req.query.status === "string" && req.query.status) {
     requirements = requirements.filter((r) => r.status === req.query.status)
   }
-  res.json({ success: true, requirements: requirements.map(withLabel) })
+  // each requirement also carries its own history (from the activity log), like the client view
+  res.json({ success: true, requirements: requirements.map((r) => ({ ...withLabel(r), history: historyFor(project, r) })) })
 }
 
 // PUT /requirement-review/:projectId/:reqId   (UC-02)
@@ -490,7 +491,14 @@ export const reviewChangeRequest = async (req, res) => {
   if (changeRequest.status === CHANGE_REQUEST_STATUS.APPROVED && requirement) {
     // Apply the change to the linked requirement
     if (changeRequest.newTitle) requirement.title = changeRequest.newTitle
-    if (changeRequest.newDescription) requirement.description = changeRequest.newDescription
+    if (changeRequest.newDescription) {
+      // older change requests could carry a full replacement description
+      requirement.description = changeRequest.newDescription
+    } else if (changeRequest.description) {
+      // add the approved change to the requirement, so the developer sees it in the task
+      const note = `Approved change ${label}: ${changeRequest.description}`
+      requirement.description = `${requirement.description}\n\n${note}`.slice(0, 5000)
+    }
     // Work that was finished or waiting for review must be redone with the change
     if ([TASK_STATUS.READY_FOR_REVIEW, TASK_STATUS.COMPLETED].includes(requirement.taskStatus)) {
       requirement.taskStatus = TASK_STATUS.IN_PROGRESS
@@ -499,7 +507,7 @@ export const reviewChangeRequest = async (req, res) => {
       project,
       req.user,
       "change-request.approved",
-      `${req.user.name} approved ${label} for ${requirement.reqId || requirement.title}: "${remarks}"`,
+      `${req.user.name} approved ${label} "${changeRequest.title}" for ${requirement.reqId || requirement.title}: "${remarks}"`,
       { requirementId: requirement._id, changeRequestId: changeRequest._id },
     )
   } else {

@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { LogoMark } from "../components/Logo.jsx";
 import NotificationBell from "../components/NotificationBell.jsx";
+import ThemeToggle, { AppearanceCard } from "../components/ThemeToggle.jsx";
 import { EditProfileCard, ChangePasswordCard } from "../components/AccountSettings.jsx";
 import MilestoneTimeline from "../components/MilestoneTimeline.jsx";
 import { motion, AnimatePresence, animate } from "framer-motion";
 import {
   LayoutDashboard, FileText, ArrowLeftRight, History, Search, X, Sun, Moon,
   LogOut, Menu, CheckCircle2, Clock, Loader2, ListChecks, Inbox, ChevronRight,
-  PanelLeftClose, PanelLeftOpen, UserRound, MessageSquare, Send, KanbanSquare, Bell, Play, SendHorizontal,
+  PanelLeftClose, PanelLeftOpen, UserRound, MessageSquare, Send, KanbanSquare, Bell, Play, SendHorizontal, RefreshCw,
 } from "lucide-react";
 import {
   ResponsiveContainer, PieChart, Pie, Cell, Tooltip, XAxis, YAxis, CartesianGrid, BarChart, Bar,
@@ -194,14 +195,15 @@ export default function DeveloperDashboard() {
     try { return JSON.parse(localStorage.getItem("user") || "null"); } catch { return null; }
   });
   const [milestones, setMilestones] = useState([]);
+  const [dataVersion, setDataVersion] = useState(0); // goes up on Refresh / new notification, so open comments reload
 
   const [dark, setDark] = useState(() => {
     try { return localStorage.getItem("theme") === "dark"; } catch { return false; }
   });
-  const toggleDark = () => {
-    const next = !dark;
-    setDark(next);
-    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch { /* storage unavailable */ }
+  // light / dark theme (remembered in this browser)
+  const setTheme = (isDark) => {
+    setDark(isDark);
+    try { localStorage.setItem("theme", isDark ? "dark" : "light"); } catch { /* storage unavailable */ }
   };
   const [tab, setTab] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -274,13 +276,16 @@ export default function DeveloperDashboard() {
       .then((r) => { if (!cancelled) setComments(r.data.comments || []); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [activeTask?.projectId, activeTask?.requirementId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTask?.projectId, activeTask?.requirementId, dataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- derived ---------- */
   const devName = user?.name || "Developer";
   const openTasks = tasks.filter((t) => OPEN.includes(t.taskStatus)).sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]);
   const unseen = changes.filter((c) => !seen.has(c._id));
-  const projects = [...new Set(tasks.map((t) => t.projectName))];
+  const projects = [...new Set([...tasks, ...changes, ...history].map((x) => x.projectName).filter(Boolean))].sort();
+  const inProject = (x) => projectFilter === "All" || x.projectName === projectFilter;
+  const filteredChanges = changes.filter(inProject);
+  const filteredHistory = history.filter((h) => inProject(h) && h.activity.toLowerCase().includes(historyQuery.toLowerCase()));
 
   const stats = useMemo(() => ({
     todo: progress?.assigned ?? 0,
@@ -309,7 +314,33 @@ export default function DeveloperDashboard() {
       (t.title.toLowerCase().includes(q) || reqLabel(t).toLowerCase().includes(q));
   });
 
+  // one project filter shared by My Tasks, Requirements, Change Updates and History
+  const projectSelect = (extra = "") => (
+    <select aria-label="Filter by project" className={`${inputCls} ${extra}`} value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
+      <option value="All">All projects</option>
+      {projects.map((p) => <option key={p} value={p}>{p}</option>)}
+    </select>
+  );
+
   /* ---------- actions ---------- */
+  /* ---------- Refresh button: fetch fresh data + notifications now ---------- */
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshSignal((n) => n + 1); // tells the bell to reload too
+    try {
+      await load();
+      setDataVersion((v) => v + 1);
+      showToast("Dashboard updated");
+    } catch (err) {
+      showToast(getErrorMessage(err, "Could not refresh. Please try again."));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const openTask = (t) => { setComments([]); setCommentText(""); setActiveKey(taskKey(t)); };
 
   // Clicking a notification opens the matching task (or tab)
@@ -474,27 +505,35 @@ export default function DeveloperDashboard() {
 
         {/* ---------------- MAIN ---------------- */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200/70 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
               <button className="rounded-xl p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Menu">
                 <Menu size={22} />
               </button>
-              <div>
-                <p className="text-xs font-medium text-slate-400">ReqSync / Developer workspace</p>
-                <h1 className="text-lg font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-slate-400">ReqSync / Developer workspace</p>
+                <h1 className="truncate text-lg font-bold tracking-tight sm:text-xl">{pageTitle}</h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2">
               <div className="hidden sm:block">
                 <button onClick={() => setTab("tasks")} className={primaryBtn}>
                   <KanbanSquare size={16} /> Open Board
                 </button>
               </div>
-              <NotificationBell rolePath="developer" onSelect={openNotification} onNew={() => load().catch(() => {})} />
-              <button onClick={toggleDark} className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800" aria-label="Toggle dark mode">
-                {dark ? <Sun size={20} className="text-amber-400" /> : <Moon size={20} />}
+              <button
+                onClick={handleRefresh}
+                disabled={refreshing}
+                title="Load the latest data"
+                aria-label="Refresh dashboard"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
+                <span className="hidden sm:inline">{refreshing ? "Refreshing…" : "Refresh"}</span>
               </button>
+              <NotificationBell rolePath="developer" onSelect={openNotification} onNew={() => { setDataVersion((v) => v + 1); load().catch(() => {}); }} refreshSignal={refreshSignal} />
+              <ThemeToggle dark={dark} onChange={setTheme} />
             </div>
           </header>
 
@@ -688,10 +727,7 @@ export default function DeveloperDashboard() {
                         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input className={`${inputCls} pl-9`} placeholder="Search my tasks…" value={search} onChange={(e) => setSearch(e.target.value)} />
                       </div>
-                      <select className={`${inputCls} sm:w-56`} value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
-                        <option value="All">All projects</option>
-                        {projects.map((p) => <option key={p}>{p}</option>)}
-                      </select>
+                      {projectSelect("sm:w-56")}
                     </div>
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                       {TASK_COLUMNS.map((col) => {
@@ -733,8 +769,12 @@ export default function DeveloperDashboard() {
                 {tab === "requirements" && (
                   <section className={`${card} p-4 sm:p-5`}>
                     <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                      <SectionTitle title="My Requirements" subtitle={`${tasks.length} requirements assigned to you`} />
+                      <SectionTitle
+                        title="My Requirements"
+                        subtitle={projectFilter === "All" ? `${tasks.length} requirements assigned to you` : `${tasks.filter(inProject).length} of ${tasks.length} requirements · ${projectFilter}`}
+                      />
                       <div className="flex flex-col gap-2 sm:flex-row">
+                        {projectSelect("sm:w-48")}
                         <div className="relative">
                           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                           <input className={`${inputCls} pl-9`} placeholder="Search by ID or title…" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -779,12 +819,19 @@ export default function DeveloperDashboard() {
                 {/* ================= CHANGE UPDATES ================= */}
                 {tab === "changes" && (
                   <section className={`${card} p-4 sm:p-5`}>
-                    <SectionTitle title="Change Updates" subtitle="Changes the project manager approved on requirements assigned to you." />
-                    {changes.length === 0 ? (
-                      <EmptyState title="No changes" subtitle="No approved changes on your requirements yet." />
+                    <SectionTitle
+                      title="Change Updates"
+                      subtitle="Changes the project manager approved on requirements assigned to you."
+                      right={projectSelect("sm:w-56")}
+                    />
+                    {filteredChanges.length === 0 ? (
+                      <EmptyState
+                        title="No changes"
+                        subtitle={projectFilter === "All" ? "No approved changes on your requirements yet." : `No approved changes in ${projectFilter}.`}
+                      />
                     ) : (
                       <ul className="space-y-3">
-                        {changes.map((c, i) => (
+                        {filteredChanges.map((c, i) => (
                           <motion.li key={c._id} custom={i} variants={fadeUp} initial="hidden" animate="show" className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="font-semibold">Requirement changed</p>
@@ -794,7 +841,7 @@ export default function DeveloperDashboard() {
                             </div>
                             <p className="mt-2 text-sm">{c.change}</p>
                             <div className="mt-3 flex items-center justify-between">
-                              <span className="text-xs text-slate-400">{c.changedBy} · {formatDateTime(c.date)}</span>
+                              <span className="text-xs text-slate-400">{c.projectName ? `${c.projectName} · ` : ""}{c.changedBy} · {formatDateTime(c.date)}</span>
                               {!seen.has(c._id) && <button onClick={() => markSeen(c._id)} className={primaryBtn}>Mark as read</button>}
                             </div>
                           </motion.li>
@@ -811,21 +858,27 @@ export default function DeveloperDashboard() {
                       title="My History"
                       subtitle="Read-only audit trail. Records cannot be edited."
                       right={
-                        <div className="relative">
-                          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                          <input className={`${inputCls} pl-9`} placeholder="Search history…" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} />
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          {projectSelect("sm:w-48")}
+                          <div className="relative">
+                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input className={`${inputCls} pl-9`} placeholder="Search history…" value={historyQuery} onChange={(e) => setHistoryQuery(e.target.value)} />
+                          </div>
                         </div>
                       }
                     />
-                    {history.length === 0 ? (
-                      <EmptyState title="No history yet" subtitle="Your work will appear here." />
+                    {filteredHistory.length === 0 ? (
+                      <EmptyState
+                        title="No history"
+                        subtitle={history.length === 0 ? "Your work will appear here." : "Nothing matches this project or search."}
+                      />
                     ) : (
                       <ol className="relative ml-2 border-l-2 border-blue-100 dark:border-slate-700">
-                        {history.filter((h) => h.activity.toLowerCase().includes(historyQuery.toLowerCase())).map((h) => (
+                        {filteredHistory.map((h) => (
                           <li key={h._id} className="mb-5 ml-5">
                             <span className="absolute -left-[7px] mt-1.5 h-3 w-3 rounded-full border-2 border-white bg-blue-600 dark:border-slate-900" />
                             <p className="text-sm">{h.activity}</p>
-                            <p className="text-xs text-slate-400">{formatDateTime(h.date)}</p>
+                            <p className="text-xs text-slate-400">{h.projectName ? `${h.projectName} · ` : ""}{formatDateTime(h.date)}</p>
                           </li>
                         ))}
                       </ol>
@@ -865,6 +918,7 @@ export default function DeveloperDashboard() {
                   />
                 )}
                 {tab === "profile" && <ChangePasswordCard endpoint="developer/change-password" />}
+                {tab === "profile" && <AppearanceCard dark={dark} onChange={setTheme} />}
               </motion.div>
             </AnimatePresence>
             )}
@@ -901,7 +955,7 @@ export default function DeveloperDashboard() {
                 )}
               </div>
 
-              <h5 className="mb-2 mt-5 flex items-center gap-2 text-sm font-bold"><MessageSquare size={15} /> Comments</h5>
+              <h5 className="mb-2 mt-5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-bold"><MessageSquare size={15} /> Comments <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(chat for everyone: client, PM and you)</span></h5>
               {comments.length === 0 ? (
                 <p className="text-sm text-slate-500 dark:text-slate-400">No comments yet.</p>
               ) : (
